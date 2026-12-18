@@ -1,36 +1,90 @@
-name: Build Plugin (AML 32-bit & 64-bit)
+name: Build GTASA_PCExperience (AIO)
 
 on:
-  workflow_dispatch:
   push:
     branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
 
-      - name: Build with Android NDK (armeabi-v7a & arm64-v8a)
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify main.cpp exists
         run: |
-          set -e
-          NDK="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-$ANDROID_NDK_ROOT}}"
-          if [ -z "$NDK" ] || [ ! -x "$NDK/ndk-build" ]; then
-            echo "::error::Android NDK not found in runner environment"
+          if [ ! -f "main.cpp" ]; then
+            echo "ERROR: main.cpp tidak ditemukan di root repository!"
             exit 1
           fi
-          "$NDK/ndk-build" NDK_PROJECT_PATH=. APP_BUILD_SCRIPT=jni/Android.mk NDK_APPLICATION_MK=jni/Application.mk -j$(nproc)
+          echo "main.cpp ditemukan."
 
-      - name: Package plugin output
+      - name: Ensure AML SDK headers (include/mod)
         run: |
-          mkdir -p out/armeabi-v7a out/arm64-v8a
-          cp libs/armeabi-v7a/libGTASA_PCExperience.so out/armeabi-v7a/
-          cp libs/arm64-v8a/libGTASA_PCExperience.so out/arm64-v8a/
-          cp README.md out/README.md
-          ls -lh out/armeabi-v7a/libGTASA_PCExperience.so out/arm64-v8a/libGTASA_PCExperience.so
+          if [ ! -f "include/mod/amlmod.h" ]; then
+            echo "include/mod tidak ada, clone dari AndroidModLoader/AML_Template..."
+            git clone --depth 1 https://github.com/AndroidModLoader/AML_Template.git /tmp/aml_tpl
+            mkdir -p include
+            cp -r /tmp/aml_tpl/mod include/mod
+            rm -rf /tmp/aml_tpl
+          else
+            echo "Menggunakan include/mod yang sudah ada di repo."
+          fi
 
-      - uses: actions/upload-artifact@v4
+      - name: Ensure Android.mk and Application.mk
+        run: |
+          if [ ! -f "Android.mk" ]; then
+            cat << 'EOF' > Android.mk
+          LOCAL_PATH := $(call my-dir)
+
+          include $(CLEAR_VARS)
+          LOCAL_MODULE    := GTASA_PCExperience
+          LOCAL_SRC_FILES := main.cpp \
+                             include/mod/config.cpp \
+                             include/mod/logger.cpp
+          LOCAL_C_INCLUDES := $(LOCAL_PATH)/include
+          LOCAL_LDLIBS    := -llog -ldl
+          include $(BUILD_SHARED_LIBRARY)
+          EOF
+            echo "Android.mk dibuat otomatis."
+          fi
+
+          if [ ! -f "Application.mk" ]; then
+            cat << 'EOF' > Application.mk
+          APP_ABI := armeabi-v7a arm64-v8a
+          APP_PLATFORM := android-21
+          APP_STL := c++_static
+          APP_CPPFLAGS += -std=c++17 -O2 -Wall -Wno-unused-variable -Wno-unused-function
+          EOF
+            echo "Application.mk dibuat otomatis."
+          fi
+
+      - name: Setup Android NDK
+        uses: nttld/setup-ndk@v1
         with:
-          name: GTASA_PCExperience_AML
-          path: out/
-          if-no-files-found: error
+          ndk-version: r25c
+          add-to-path: true
+
+      - name: Build with ndk-build
+        run: |
+          ndk-build \
+            NDK_PROJECT_PATH=. \
+            APP_BUILD_SCRIPT=Android.mk \
+            NDK_APPLICATION_MK=Application.mk \
+            -j$(nproc)
+
+      - name: Verify outputs
+        run: |
+          ls -la libs/armeabi-v7a/ libs/arm64-v8a/
+
+      - name: Upload compiled libraries
+        uses: actions/upload-artifact@v4
+        with:
+          name: GTASA_PCExperience-libs
+          path: |
+            libs/armeabi-v7a/libGTASA_PCExperience.so
+            libs/arm64-v8a/libGTASA_PCExperience.so
