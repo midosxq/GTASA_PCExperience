@@ -1,4 +1,4 @@
-name: Build GTASA_PCExperience (AIO)
+name: Build GTASA_PCExperience (32bit-only)
 
 on:
   push:
@@ -15,30 +15,37 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Verify main.cpp exists
+      - name: Detect source directory
+        id: detect
         run: |
-          if [ ! -f "main.cpp" ]; then
-            echo "ERROR: main.cpp tidak ditemukan di root repository!"
+          if [ -f "jni/main.cpp" ]; then
+            echo "SRC_DIR=jni" >> $GITHUB_ENV
+            echo "Ditemukan: jni/main.cpp"
+          elif [ -f "main.cpp" ]; then
+            echo "SRC_DIR=." >> $GITHUB_ENV
+            echo "Ditemukan: ./main.cpp"
+          else
+            echo "ERROR: main.cpp tidak ditemukan di ./ maupun ./jni/!"
+            find . -maxdepth 3 -name "*.cpp"
             exit 1
           fi
-          echo "main.cpp ditemukan."
 
       - name: Ensure AML SDK headers (include/mod)
         run: |
-          if [ ! -f "include/mod/amlmod.h" ]; then
-            echo "include/mod tidak ada, clone dari AndroidModLoader/AML_Template..."
+          if [ ! -f "$SRC_DIR/include/mod/amlmod.h" ]; then
+            echo "$SRC_DIR/include/mod tidak ada, clone dari AndroidModLoader/AML_Template..."
             git clone --depth 1 https://github.com/AndroidModLoader/AML_Template.git /tmp/aml_tpl
-            mkdir -p include
-            cp -r /tmp/aml_tpl/mod include/mod
+            mkdir -p "$SRC_DIR/include"
+            cp -r /tmp/aml_tpl/mod "$SRC_DIR/include/mod"
             rm -rf /tmp/aml_tpl
           else
-            echo "Menggunakan include/mod yang sudah ada di repo."
+            echo "Menggunakan $SRC_DIR/include/mod yang sudah ada."
           fi
 
       - name: Ensure Android.mk and Application.mk
         run: |
-          if [ ! -f "Android.mk" ]; then
-            cat << 'EOF' > Android.mk
+          if [ ! -f "$SRC_DIR/Android.mk" ]; then
+            cat << 'EOF' > "$SRC_DIR/Android.mk"
           LOCAL_PATH := $(call my-dir)
 
           include $(CLEAR_VARS)
@@ -50,17 +57,17 @@ jobs:
           LOCAL_LDLIBS    := -llog -ldl
           include $(BUILD_SHARED_LIBRARY)
           EOF
-            echo "Android.mk dibuat otomatis."
+            echo "$SRC_DIR/Android.mk dibuat otomatis."
           fi
 
-          if [ ! -f "Application.mk" ]; then
-            cat << 'EOF' > Application.mk
+          if [ ! -f "$SRC_DIR/Application.mk" ]; then
+            cat << 'EOF' > "$SRC_DIR/Application.mk"
           APP_ABI := armeabi-v7a arm64-v8a
           APP_PLATFORM := android-21
           APP_STL := c++_static
           APP_CPPFLAGS += -std=c++17 -O2 -Wall -Wno-unused-variable -Wno-unused-function
           EOF
-            echo "Application.mk dibuat otomatis."
+            echo "$SRC_DIR/Application.mk dibuat otomatis."
           fi
 
       - name: Setup Android NDK
@@ -73,8 +80,8 @@ jobs:
         run: |
           ndk-build \
             NDK_PROJECT_PATH=. \
-            APP_BUILD_SCRIPT=Android.mk \
-            NDK_APPLICATION_MK=Application.mk \
+            APP_BUILD_SCRIPT="$SRC_DIR/Android.mk" \
+            NDK_APPLICATION_MK="$SRC_DIR/Application.mk" \
             -j$(nproc)
 
       - name: Verify outputs
